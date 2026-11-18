@@ -215,3 +215,79 @@ but separately from the version-mismatch hang above, headless sync of
 the LazyVim default plugin set has shown other intermittent hangs inside
 `os_inchar`/kevent. Don't re-add headless sync — let the user's first
 interactive `nvim` do it, which is what lazy.nvim is designed for anyway.
+
+## Stacks for custom agentic loops
+Reviewed 2026-11-19; supersedes the 2026-11-18 note that made LangGraph the
+default. There are **two** viable stacks and neither is the house default —
+pick per project against the criteria at the bottom. Deciding by habit is the
+failure mode in both directions: "we already use the SDK" and "we don't want a
+vendor runtime" are both reasons to skip the comparison, not to make it.
+
+### The portability layer — identical in both options
+Pick this first; it is what makes the runtime choice reversible.
+- **OpenTelemetry GenAI spans** are the hedge. Instrument to OTel and the
+  traces outlive whichever runtime produced them. Pin instrumentation by commit
+  or exported schema URL, not by spec version: the conventions moved to the
+  `semantic-conventions-genai` repo in June 2026 and nothing in them is Stable.
+- **Langfuse** reads those spans. Self-hostable, MIT for the whole core feature
+  set with no usage limits (only RBAC, retention policies, audit logs, data
+  masking and SSO/SCIM are EE-gated). Framework-neutral, so it does not vote on
+  the runtime choice. Note the owner changed: part of **ClickHouse** since
+  January 2026.
+- **AG-UI** is the agent↔UI wire protocol (typed SSE: run lifecycle, text
+  deltas, tool calls, state patches, reasoning, subagents, interrupts). Also
+  runtime-neutral — 1st-party in MS Agent Framework, Google ADK and AWS
+  Strands; community support for the Claude Agent SDK.
+
+### Option A — Claude Agent SDK (what `~/repos/AgentJ` is built on)
+The SDK spawns the Claude Code CLI, and **the CLI has OTel instrumentation
+built in**, so option A is not the un-observable choice:
+- Spans `claude_code.interaction` → `llm_request` → `tool` → `tool.execution`,
+  plus `claude_code.tool.blocked_on_user` (time waiting on a human) and
+  `claude_code.hook` (so a PreToolUse write gate is itself a span).
+- `llm_request` carries real `gen_ai.*` semconv attributes, which is the key
+  Langfuse maps to generations. Subagent spans nest under the parent's `tool`
+  span. W3C trace context auto-propagates into the subprocess and into every
+  Bash command it runs.
+- `claude_code.cost.usage` (USD) and `claude_code.token.usage`, attributed by
+  `query_source` (main/subagent/auxiliary), `agent.name`, `mcp_tool.name`.
+- `tool_decision` / `tool_result` / `permission_mode_changed` log events are a
+  per-action audit stream meant for SIEM forwarding.
+
+Enable with `CLAUDE_CODE_ENABLE_TELEMETRY=1` plus an exporter per signal;
+traces additionally need `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1`, and the hook
+span needs `ENABLE_BETA_TRACING_DETAILED=1`. Export failures are **silent** —
+set `CLAUDE_CODE_OTEL_DIAG_STDERR=1` while wiring it up.
+
+Costs of A: a proprietary runtime that shells out to the `claude` CLI and
+authenticates against the claude.ai subscription; trace span names are beta and
+may change between releases; and there is **no durable checkpointing** — a run
+that dies at minute 9 of 10 restarts from zero and re-bills.
+
+### Option B — LangGraph
+Agents as graphs with every transition checkpointed, so `interrupt()` pauses
+mid-flight for a human and resumes from the same state after a crash, a deploy
+or a day of waiting. The supervisor pattern falls out of the model. Open
+source, and still Claude the model via `langchain-anthropic`.
+
+Costs of B: it is a rewrite, not a port; version churn and thin migration
+guidance are the standing community complaint; and it supplies **none** of the
+things a mature hand-rolled loop already has — a write gate, an undo log, a
+cross-agent dedup pass. Those stay your code either way.
+
+### Choosing
+- Need durable resume, long human waits, or crash recovery → **B**, or keep
+  **A** and put a durable engine under it (DBOS: MIT, library + Postgres;
+  Restate: one Rust binary). Rewriting onto B *solely* for durability is the
+  expensive way to buy it.
+- Already have a working SDK loop and the pain is visibility → **A + OTel**.
+  Do not rewrite a working runtime to get observability; that is the env-var
+  change above, and it is available in both options.
+- Hard requirement to not depend on a vendor runtime or a consumer
+  subscription → **B**.
+- Anything built to supervise *other people's* agents (e.g. `big_bro`) must
+  stay runtime-agnostic and talk OTel, so it can watch A and B alike.
+
+Nothing in `install.d/` provisions either stack — both are per-project Python
+dependencies, not system prereqs. If that changes it is a new numbered step,
+not a bolt-on to `08-claude.sh`.
