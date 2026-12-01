@@ -131,6 +131,21 @@ Don't break these without updating both sides:
 - `~/.cargo/bin` on PATH: the mermaid step (`install.d/18-mermaid.sh`) installs
   `mmdflux` via a user-local rustup/cargo toolchain, so the chezmoi'd shell rc
   is expected to prepend `~/.cargo/bin` — same contract as `~/.local/bin`.
+- mermaid in markdown: the same step's `mmdc` (mermaid-cli) is what
+  **snacks.image** shells out to for ` ```mermaid ` blocks in markdown —
+  snacks ships the treesitter query and the renderer, so there is nothing
+  on the chezmoi side but the `image.enabled = true` that
+  `private_pdfreader.lua` already sets. It writes **PNG**, not SVG, so the
+  macOS ImageMagick `type.xml` font trap above doesn't apply. Don't add
+  `3rd/diagram.nvim` for this: it renders the same blocks through
+  image.nvim, so each diagram is drawn twice.
+  `snacks.image.config.convert.notify` is false by default, which means a
+  broken `mmdc` fails **silently** — markdown just shows no diagrams. Two
+  install-side traps produce exactly that, and both leave `mmdc` on PATH, so
+  the step now proves it renders with a smoke test: npm >= 11 skips
+  puppeteer's postinstall (and therefore the Chromium download) unless
+  `--allow-scripts=puppeteer` is passed, and puppeteer's downloader can
+  leave a truncated browser directory that no reinstall repairs.
 
 ## Single source of truth
 Everything install-side lives under `install.sh` + `install.d/`. There is

@@ -587,9 +587,29 @@ tmux_version_ok() {
 }
 
 # Map a CamelCase nerd-font name (e.g. JetBrainsMono) to a brew cask name
-# (font-jet-brains-mono-nerd-font). Used by the nerd-font step and by the
+# (font-jetbrains-mono-nerd-font). Used by the nerd-font step and by the
 # summary's status line so they agree on the cask name.
+#
+# There is no rule that derives the cask name from the release-asset name:
+# homebrew keeps JetBrainsMono whole (font-jetbrains-mono-nerd-font) but
+# splits DroidSansMono fully (font-droid-sans-mono-nerd-font). Inserting a
+# dash at every camel-case boundary -- which this used to do -- produces
+# font-jet-brains-mono-nerd-font, which does not exist, and the step then
+# failed with "No available cask" on the default font. So ask brew for the
+# list of nerd-font casks and match on letters+digits only, which is stable
+# under whatever dashing homebrew chose.
 nerd_font_cask() {
+    local want cask
+    want="font$(echo "$1" | tr '[:upper:]' '[:lower:]' | tr -cd '[:alnum:]')nerdfont"
+    while read -r cask; do
+        [ -n "$cask" ] || continue
+        if [ "$(echo "$cask" | tr -cd '[:alnum:]')" = "$want" ]; then
+            printf '%s' "$cask"
+            return 0
+        fi
+    done < <(brew search --cask '/-nerd-font$/' 2>/dev/null)
+    # brew unavailable or no match: fall back to the camel-split guess so the
+    # caller still has a name to try and to print in its warning.
     printf 'font-%s-nerd-font' \
         "$(echo "$1" | sed -E 's/([a-z0-9])([A-Z])/\1-\2/g' | tr '[:upper:]' '[:lower:]')"
 }
