@@ -64,6 +64,15 @@
 #         INSTALL_TERRAFORM=0.
 #     - chezmoi binary at /usr/local/bin/chezmoi via get.chezmoi.io
 #         (no apt repo). Skipped if INSTALL_CHEZMOI=0.
+#     - /etc/apparmor.d/chrome-headless-shell — a named AppArmor profile
+#         granting `userns` to puppeteer's headless Chromium, written only
+#         when the box restricts unprivileged user namespaces (Ubuntu
+#         23.10+, kernel.apparmor_restrict_unprivileged_userns=1) AND mmdc
+#         fails its render smoke test. Lets Chromium keep its own sandbox
+#         instead of running --no-sandbox or clearing the sysctl machine-
+#         wide. Affects all users on the box. Skipped if INSTALL_MERMAID=0.
+#         Undo: rm /etc/apparmor.d/chrome-headless-shell and run
+#         'apparmor_parser -R' on it.
 #     - Symlink ~/.local/bin/fd -> /usr/bin/fdfind (apt names the binary fdfind)
 #     - update-alternatives entries for /usr/bin/clangd (and optionally
 #         /usr/bin/{vim,vi} when LINK_VIM=1) — affects all users on the box
@@ -169,7 +178,8 @@
 #         * mermaid-cli ('mmdc') via 'npm i -g @mermaid-js/mermaid-cli@<ver>'
 #           (pinned). The official Mermaid->SVG/PNG/PDF renderer; bundles a
 #           headless Chromium via puppeteer. Uninstall with
-#           'npm uninstall -g @mermaid-js/mermaid-cli'.
+#           'npm uninstall -g @mermaid-js/mermaid-cli'. On Linux this may
+#           also write an AppArmor profile — see the Linux list above.
 #         * mmdflux (Mermaid->terminal text/SVG/JSON, no browser) built from
 #           crates.io via 'cargo install mmdflux --version <ver> --locked',
 #           landing in ~/.cargo/bin/mmdflux. ~/.cargo/bin must be on PATH

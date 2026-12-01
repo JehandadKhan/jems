@@ -140,12 +140,44 @@ Don't break these without updating both sides:
   `3rd/diagram.nvim` for this: it renders the same blocks through
   image.nvim, so each diagram is drawn twice.
   `snacks.image.config.convert.notify` is false by default, which means a
-  broken `mmdc` fails **silently** — markdown just shows no diagrams. Two
-  install-side traps produce exactly that, and both leave `mmdc` on PATH, so
-  the step now proves it renders with a smoke test: npm >= 11 skips
+  broken `mmdc` fails **silently** — markdown just shows no diagrams. Three
+  install-side traps produce exactly that, and all three leave `mmdc` on
+  PATH, so the step now proves it renders with a smoke test: npm >= 11 skips
   puppeteer's postinstall (and therefore the Chromium download) unless
-  `--allow-scripts=puppeteer` is passed, and puppeteer's downloader can
-  leave a truncated browser directory that no reinstall repairs.
+  `--allow-scripts=puppeteer` is passed; puppeteer's downloader can
+  leave a truncated browser directory that no reinstall repairs; and
+  Ubuntu 23.10+ denies unprivileged user namespaces to unconfined binaries
+  (`kernel.apparmor_restrict_unprivileged_userns=1`), which Chromium's
+  sandbox needs, so the browser dies at launch with "No usable sandbox!".
+  The step's answer to the third is a named AppArmor profile at
+  `/etc/apparmor.d/chrome-headless-shell` granting `userns` to that one
+  binary — not `mmdc -p` with `--no-sandbox` and not clearing the sysctl,
+  both of which give the sandbox up. Only the AppArmor path keeps it, and
+  snacks calls bare `mmdc` with no config flag anyway, so a wrapper would
+  have to shadow the binary on PATH.
+
+## The Linux path runs as root; macOS runs as you
+
+The single most productive source of bugs in this repo, because a step
+written and smoke-tested on macOS can be *structurally* broken on Linux
+while looking correct. `run_as_user` is a real privilege drop under `sudo`
+on Linux and a plain passthrough on macOS, so anything that straddles it
+has two different meanings per OS and only one of them gets exercised when
+you develop on the Mac.
+
+The shape to watch for is a step that creates something as root and then
+consumes it through `run_as_user` (or the reverse). `mktemp -d` is the
+classic: as root it is `0700 root:root`, so a later `run_as_user unzip`
+can't even traverse it and fails with a file-not-found that reads like a
+failed download. On macOS both halves are the same user and it just works.
+When a step needs a scratch directory that both sides touch, either make it
+readable (`chmod 0755`) or create it with `run_as_user` in the first place.
+
+Second-order version of the same trap: the OS floor itself. `CLAUDE.md` and
+the headers say Ubuntu 22.04, and the documented smoke-test path is a 22.04
+container — so a step can pass every test and still break on 24.04, which
+is what the AppArmor userns restriction above did. If a step shells out to
+anything that sandboxes, containerizes, or unshares, test it on 24.04 too.
 
 ## Single source of truth
 Everything install-side lives under `install.sh` + `install.d/`. There is
